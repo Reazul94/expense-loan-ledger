@@ -81,7 +81,7 @@ export default function MarqueeBanner({ lang, loans = [] }) {
   return (
     <>
       {/* 1. Original standard Tips Marquee (Always visible) */}
-      <div className="w-full bg-gradient-to-r from-indigo-900/60 via-purple-900/40 to-slate-900/60 border-b border-indigo-950 backdrop-blur-md text-xs py-2.5 overflow-hidden relative z-50">
+      <div className="w-full bg-gradient-to-r from-indigo-900/60 via-purple-900/40 to-slate-900/60 border-b border-indigo-950 backdrop-blur-md text-xs py-2.5 overflow-hidden relative z-20">
         <div className="max-w-7xl mx-auto px-4 flex items-center gap-3">
           {/* Banner Label */}
           <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-400 font-bold shrink-0 uppercase tracking-wider text-[10px] border border-indigo-500/30">
@@ -110,7 +110,7 @@ export default function MarqueeBanner({ lang, loans = [] }) {
 
       {/* 2. Repayment Date Alerts Marquee (Visible only when warnings are active, displayed after the previous tips banner) */}
       {warnings.length > 0 && (
-        <div className="w-full bg-gradient-to-r from-rose-950/60 via-amber-950/40 to-slate-900/60 border-b border-rose-950/60 shadow-lg shadow-rose-950/5 text-xs py-2.5 overflow-hidden relative z-50 animate-fadeIn">
+        <div className="w-full bg-gradient-to-r from-rose-950/60 via-amber-950/40 to-slate-900/60 border-b border-rose-950/60 shadow-lg shadow-rose-950/5 text-xs py-2.5 overflow-hidden relative z-20 animate-fadeIn">
           <div className="max-w-7xl mx-auto px-4 flex items-center gap-3">
             {/* Banner Label */}
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30 font-bold shrink-0 uppercase tracking-wider text-[10px] animate-pulse">

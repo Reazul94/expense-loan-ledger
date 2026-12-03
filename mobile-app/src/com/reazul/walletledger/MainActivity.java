@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private long lastBackPressTime = 0L;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -128,8 +129,26 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (webView != null) {
+            webView.evaluateJavascript(
+                "(function(){ return window.__handleAndroidBack ? window.__handleAndroidBack() : false; })()",
+                value -> {
+                    if ("true".equals(value)) {
+                        return;
+                    }
+                    if (webView.canGoBack()) {
+                        webView.goBack();
+                        return;
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now - lastBackPressTime < 2000) {
+                        MainActivity.super.onBackPressed();
+                    } else {
+                        lastBackPressTime = now;
+                        Toast.makeText(MainActivity.this, "Press back again to exit", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            );
         } else {
             super.onBackPressed();
         }

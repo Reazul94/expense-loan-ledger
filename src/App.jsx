@@ -169,6 +169,43 @@ export default function App() {
   const [apkUpdate, setApkUpdate] = useState(null);
   const [apkUpdateDismissed, setApkUpdateDismissed] = useState(false);
 
+  // Sync Back Button (Android hardware back & Browser back) with modals and full-screen views
+  const currentViewRef = useRef(currentView);
+  const activeModalRef = useRef(activeModal);
+  useEffect(() => { currentViewRef.current = currentView; }, [currentView]);
+  useEffect(() => { activeModalRef.current = activeModal; }, [activeModal]);
+
+  useEffect(() => {
+    if (currentView !== 'main' || activeModal !== null) {
+      window.history.pushState({ appOverlay: true }, '');
+    }
+  }, [currentView, activeModal]);
+
+  useEffect(() => {
+    const handleBackAction = () => {
+      if (activeModalRef.current !== null) {
+        setActiveModal(null);
+        return true;
+      }
+      if (currentViewRef.current !== 'main') {
+        setCurrentView('main');
+        return true;
+      }
+      return false;
+    };
+
+    window.__handleAndroidBack = handleBackAction;
+
+    const onPopState = () => {
+      handleBackAction();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      delete window.__handleAndroidBack;
+    };
+  }, []);
+
   // Run auto-sync 1000ms after page load + auto version check 2000ms after load
   useEffect(() => {
     const syncTimer = setTimeout(() => {
@@ -539,13 +576,22 @@ export default function App() {
       
       {/* Full Screen Views */}
       {currentView === 'quran' && (
-        <div className="fixed inset-0 z-50 bg-slate-950 overflow-y-auto">
-          <QuranReader lang={lang} onBack={() => setCurrentView('main')} />
+        <div className="fixed inset-0 z-[60] bg-slate-950 overflow-y-auto">
+          <QuranReader
+            lang={lang}
+            setLang={setLang}
+            t={t}
+            onClose={() => setCurrentView('main')}
+            currentUser={currentUser}
+            currentDateTime={currentDateTime}
+            theme={theme}
+            setTheme={setTheme}
+          />
         </div>
       )}
 
       {currentView === 'hadith' && (
-        <div className="fixed inset-0 z-50 bg-slate-950 overflow-y-auto">
+        <div className="fixed inset-0 z-[60] bg-slate-950 overflow-y-auto">
           <HadithReader lang={lang} onBack={() => setCurrentView('main')} />
         </div>
       )}
