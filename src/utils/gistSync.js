@@ -3,6 +3,23 @@ const SYNC_CONFIG_KEY = 'expense_hub_gist_sync_config';
 const GIST_FILENAME = 'app_cloud_db.json';
 const GIST_API_BASE = 'https://api.github.com/gists';
 
+export const CURRENT_APP_VERSION_CODE = 2;
+export const VERSION_JSON_URL =
+  'https://raw.githubusercontent.com/Reazul94/expense-loan-ledger/main/version.json';
+
+/**
+ * Fetch version.json from GitHub to check for newer APK releases.
+ */
+export async function checkAppUpdate() {
+  const res = await fetch(`${VERSION_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  return {
+    ...data,
+    hasUpdate: Number(data.versionCode || 0) > CURRENT_APP_VERSION_CODE,
+  };
+}
+
 let isSyncing = false;
 
 /**

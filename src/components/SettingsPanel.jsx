@@ -17,10 +17,13 @@ import {
   Smartphone,
 } from 'lucide-react';
 import ConfirmModal from './ConfirmModal';
-import { getSyncConfig, saveSyncConfig, clearSyncConfig } from '../utils/gistSync';
-
-const CURRENT_APP_VERSION_CODE = 1;
-const VERSION_JSON_URL = 'https://raw.githubusercontent.com/Reazul94/expense-loan-ledger/main/version.json';
+import {
+  getSyncConfig,
+  saveSyncConfig,
+  clearSyncConfig,
+  checkAppUpdate,
+  CURRENT_APP_VERSION_CODE,
+} from '../utils/gistSync';
 
 export default function SettingsPanel({
   expenses,
@@ -92,11 +95,9 @@ export default function SettingsPanel({
   const handleCheckAppUpdate = async () => {
     setCheckingUpdate(true);
     try {
-      const res = await fetch(`${VERSION_JSON_URL}?t=${Date.now()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await checkAppUpdate();
       setUpdateInfo(data);
-      if (data.versionCode > CURRENT_APP_VERSION_CODE) {
+      if (data.hasUpdate) {
         showToast(lang === 'en' ? `New APK v${data.versionName} available!` : `নতুন APK v${data.versionName} পাওয়া গেছে!`);
       } else {
         showToast(lang === 'en' ? 'You are on the latest version.' : 'আপনি সর্বশেষ সংস্করণ ব্যবহার করছেন।');
@@ -295,7 +296,7 @@ export default function SettingsPanel({
           </div>
 
           {/* ── GitHub Secret Gist Cloud Sync ── */}
-          <div className="mt-4 pt-4 border-t border-slate-800/60 space-y-3">
+          <div id="cloud-sync-section" className="mt-4 pt-4 border-t border-slate-800/60 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sky-400">
                 <Cloud className="w-4 h-4 shrink-0" />

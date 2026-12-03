@@ -20,6 +20,7 @@ import {
   getSyncConfig,
   touchLocalCloudState,
   syncWithGitHubGist,
+  checkAppUpdate,
 } from './utils/gistSync';
 import { 
   Wallet, 
@@ -48,7 +49,8 @@ import {
   LogOut,
   Key,
   Lock,
-  RefreshCw
+  RefreshCw,
+  Cloud
 } from 'lucide-react';
 
 export default function App() {
@@ -163,19 +165,63 @@ export default function App() {
     }, 1800);
   };
 
-  // Run auto-sync 1000ms after page load
+  // Auto APK / App Version Update Notification
+  const [apkUpdate, setApkUpdate] = useState(null);
+  const [apkUpdateDismissed, setApkUpdateDismissed] = useState(false);
+
+  // Run auto-sync 1000ms after page load + auto version check 2000ms after load
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const syncTimer = setTimeout(() => {
       const cfg = getSyncConfig();
       if (cfg.token && cfg.autoSync !== false) {
         runCloudSync(false);
       }
     }, 1000);
+
+    const updateTimer = setTimeout(() => {
+      checkAppUpdate()
+        .then((data) => {
+          if (data?.hasUpdate) {
+            setApkUpdate(data);
+          }
+        })
+        .catch(() => {
+          // Offline or unreachable — ignore silently
+        });
+    }, 2000);
+
     return () => {
-      clearTimeout(timer);
+      clearTimeout(syncTimer);
+      clearTimeout(updateTimer);
       if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
     };
   }, []);
+
+  const handleQuickSyncNow = async () => {
+    const cfg = getSyncConfig();
+    if (!cfg.token) {
+      showToast(
+        lang === 'en'
+          ? 'Please enter your GitHub Token in Cloud Sync settings below.'
+          : 'অনুগ্রহ করে নিচে Cloud Sync সেটিংসে আপনার GitHub টোকেন দিন।'
+      );
+      const el = document.getElementById('cloud-sync-section');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const res = await runCloudSync(true);
+    if (res?.ok) {
+      if (res.direction === 'pull') {
+        showToast(lang === 'en' ? 'Synced: Latest data pulled from cloud!' : 'সিঙ্ক সম্পন্ন: ক্লাউড থেকে নতুন ডেটা আনা হয়েছে!');
+      } else if (res.direction === 'push' || res.direction === 'created') {
+        showToast(lang === 'en' ? 'Saved & synced to GitHub Cloud!' : 'সেভ ও GitHub ক্লাউডে সিঙ্ক হয়েছে!');
+      } else {
+        showToast(lang === 'en' ? 'Already up to date!' : 'সবকিছু আপ-টু-ডেট আছে!');
+      }
+    } else if (res?.error) {
+      showToast(res.error);
+    }
+  };
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -665,8 +711,30 @@ export default function App() {
             </div>
           )}
 
-          {/* Controls: Theme & Language Switchers */}
-          <div className="flex items-center gap-3">
+          {/* Controls: Sync, Theme & Language Switchers */}
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
+            {/* Quick Save & Sync Now Button (Mobile & Web) */}
+            {!guestMode && (
+              <button
+                type="button"
+                onClick={handleQuickSyncNow}
+                disabled={syncStatus?.state === 'syncing'}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-[10px] font-extrabold uppercase transition-all active:scale-[0.97] disabled:opacity-60 cursor-pointer"
+                title={syncStatus?.message || (lang === 'en' ? 'Save & Sync Now' : 'সেভ ও সিঙ্ক করুন')}
+              >
+                {syncStatus?.state === 'syncing' ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-sky-400 shrink-0 animate-spin" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                )}
+                <span>
+                  {syncStatus?.state === 'syncing'
+                    ? (lang === 'en' ? 'Syncing...' : 'সিঙ্ক হচ্ছে...')
+                    : (lang === 'en' ? 'Sync Now' : 'সিঙ্ক')}
+                </span>
+              </button>
+            )}
+
             {/* Upgrade App Button */}
             {updateAvailable && (
               <button
@@ -769,6 +837,46 @@ export default function App() {
 
       {/* Main Body */}
       <main className="max-w-7xl mx-auto px-4 py-8 flex-1 w-full space-y-8">
+
+        {/* Auto Version Update Notification Banner */}
+        {apkUpdate?.hasUpdate && !apkUpdateDismissed && (
+          <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg shadow-emerald-950/30 animate-fadeIn">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400 shrink-0">
+                <Smartphone className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-emerald-300">
+                  {lang === 'en'
+                    ? `New App Update Available: v${apkUpdate.versionName}`
+                    : `নতুন অ্যাপ আপডেট পাওয়া গেছে: v${apkUpdate.versionName}`}
+                </p>
+                {apkUpdate.notes && (
+                  <p className="text-xs text-slate-300 mt-0.5">{apkUpdate.notes}</p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-end sm:self-center">
+              <a
+                href={apkUpdate.apkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-all active:scale-[0.98]"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {lang === 'en' ? 'Update Now' : 'আপডেট করুন'}
+              </a>
+              <button
+                type="button"
+                onClick={() => setApkUpdateDismissed(true)}
+                className="p-2 rounded-xl border border-slate-700/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-colors cursor-pointer"
+                title={lang === 'en' ? 'Later' : 'পরে'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
         
         {/* Time & Date Section */}
         <ClockWidget lang={lang} />
