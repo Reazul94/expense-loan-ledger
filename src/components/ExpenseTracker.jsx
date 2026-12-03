@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Plus, 
   Search, 
@@ -14,6 +14,7 @@ import {
   Eye
 } from 'lucide-react';
 import { toBengaliDigits } from './LedgerSelector';
+import ConfirmModal from './ConfirmModal';
 
 const CATEGORIES = [
   { id: 'Food & Groceries', tKey: 'catFood', color: 'border-emerald-500 text-emerald-400 bg-emerald-500/10' },
@@ -37,7 +38,14 @@ export default function ExpenseTracker({
   const [isOpen, setIsOpen] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [selectedNote, setSelectedNote] = useState(null);
-  
+
+  const [confirmModal, setConfirmModal] = useState({ isOpen: false, title: '', message: '', confirmLabel: '', cancelLabel: '', variant: 'danger', onConfirm: null });
+  const triggerConfirm = useCallback(({ title, message, confirmLabel, cancelLabel, variant = 'danger', onConfirm }) => {
+    setConfirmModal({ isOpen: true, title, message, confirmLabel, cancelLabel, variant, onConfirm });
+  }, []);
+  const closeConfirm = useCallback(() => {
+    setConfirmModal(prev => ({ ...prev, isOpen: false, onConfirm: null }));
+  }, []);
   // Form fields
   const [date, setDate] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0].id);
@@ -158,10 +166,13 @@ export default function ExpenseTracker({
       ];
       const month = monthNames[d.getMonth()];
       const year = toBengaliDigits(d.getFullYear().toString());
-      return `${day} ${month}, ${year}`;
+      const dayNames = ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার", "শুক্রবার", "শনিবার"];
+      const dayName = dayNames[d.getDay()];
+      return `${day} ${month}, ${year} (${dayName})`;
     } else {
       const options = { day: 'numeric', month: 'long', year: 'numeric' };
-      return d.toLocaleDateString('en-US', options);
+      const dayName = d.toLocaleDateString('en-US', { weekday: 'long' });
+      return `${d.toLocaleDateString('en-US', options)} (${dayName})`;
     }
   };
 
@@ -375,7 +386,7 @@ export default function ExpenseTracker({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteExpense(item.id)}
+                          onClick={() => triggerConfirm({ title: lang === 'en' ? 'Delete Expense' : 'খরচ মুছুন', message: lang === 'en' ? 'Are you sure you want to permanently delete this expense record? This cannot be undone.' : 'আপনি কি নিশ্চিতভাবে এই খরচের রেকর্ডটি চিরতরে মুছে ফেলতে চান? এটি পূর্বাবস্থায় ফেরানো যাবে না।', confirmLabel: lang === 'en' ? 'Yes, Delete' : 'হ্যাঁ, মুছুন', cancelLabel: lang === 'en' ? 'Cancel' : 'বাতিল', variant: 'danger', onConfirm: () => onDeleteExpense(item.id) })}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-all duration-200 border-0 bg-transparent cursor-pointer"
                           title={t.delete}
                         >
@@ -425,6 +436,16 @@ export default function ExpenseTracker({
         </div>
       )}
       
+      <ConfirmModal
+        isOpen={confirmModal.isOpen}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        confirmLabel={confirmModal.confirmLabel}
+        cancelLabel={confirmModal.cancelLabel}
+        variant={confirmModal.variant}
+        onConfirm={() => { if (confirmModal.onConfirm) confirmModal.onConfirm(); closeConfirm(); }}
+        onCancel={closeConfirm}
+      />
     </div>
   );
 }

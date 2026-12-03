@@ -19,7 +19,9 @@ import {
   Square,
   Repeat,
   LogOut,
-  Palette
+  Palette,
+  SkipForward,
+  SkipBack
 } from 'lucide-react';
 import { surahList } from '../utils/quranData';
 import { toBengaliDigits } from './LedgerSelector';
@@ -65,6 +67,8 @@ export default function QuranReader({
     }
     return recitersList[0];
   });
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
 
   const audioRef = useRef(null);
   const queueRef = useRef([]);
@@ -169,6 +173,17 @@ export default function QuranReader({
 
     const handlePlay = () => setIsPlaying(true);
     const handlePause = () => setIsPlaying(false);
+    const handleTimeUpdate = () => {
+      if (audioRef.current) {
+        setCurrentTime(audioRef.current.currentTime || 0);
+      }
+    };
+    const handleLoadedMetadata = () => {
+      if (audioRef.current) {
+        setDuration(audioRef.current.duration || 0);
+        setCurrentTime(0);
+      }
+    };
     const handleEnded = () => {
       setIsPlaying(false);
       const nextIndex = queueIndexRef.current + 1;
@@ -209,6 +224,8 @@ export default function QuranReader({
     audioRef.current.addEventListener('play', handlePlay);
     audioRef.current.addEventListener('pause', handlePause);
     audioRef.current.addEventListener('ended', handleEnded);
+    audioRef.current.addEventListener('timeupdate', handleTimeUpdate);
+    audioRef.current.addEventListener('loadedmetadata', handleLoadedMetadata);
 
     return () => {
       if (audioRef.current) {
@@ -216,6 +233,8 @@ export default function QuranReader({
         audioRef.current.removeEventListener('play', handlePlay);
         audioRef.current.removeEventListener('pause', handlePause);
         audioRef.current.removeEventListener('ended', handleEnded);
+        audioRef.current.removeEventListener('timeupdate', handleTimeUpdate);
+        audioRef.current.removeEventListener('loadedmetadata', handleLoadedMetadata);
       }
     };
   }, []);
@@ -243,7 +262,44 @@ export default function QuranReader({
     setPlayingAyahId(null);
     setCurrentQueueType(null);
     setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
   };
+
+  const handleSeek = (e) => {
+    const val = parseFloat(e.target.value);
+    if (audioRef.current && !isNaN(val)) {
+      audioRef.current.currentTime = val;
+      setCurrentTime(val);
+    }
+  };
+
+  const handleNextAyah = () => {
+    if (!verses.length || !playingAyahId) return;
+    const currentIndex = verses.findIndex(v => v.number === playingAyahId);
+    if (currentIndex !== -1 && currentIndex + 1 < verses.length) {
+      const nextVerse = verses[currentIndex + 1];
+      playAudio(nextVerse.number, true);
+    }
+  };
+
+  const handlePrevAyah = () => {
+    if (!verses.length || !playingAyahId) return;
+    const currentIndex = verses.findIndex(v => v.number === playingAyahId);
+    if (currentIndex !== -1 && currentIndex - 1 >= 0) {
+      const prevVerse = verses[currentIndex - 1];
+      playAudio(prevVerse.number, true);
+    }
+  };
+
+  const formatTime = (secs) => {
+    if (isNaN(secs) || secs === Infinity) return '0:00';
+    const minutes = Math.floor(secs / 60);
+    const seconds = Math.floor(secs % 60);
+    return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+  };
+
+
 
   // Scroll to top when view changes
   useEffect(() => {
@@ -811,18 +867,22 @@ export default function QuranReader({
       {/* Floating Audio Recitation Control Bar */}
       {playingAyahId && (
         <div className="fixed bottom-24 left-4 right-4 md:left-auto md:right-4 md:w-96 z-40 animate-slideUp">
-          <div className="rounded-2xl border border-indigo-500/30 bg-slate-900/95 backdrop-blur-md shadow-2xl p-4 flex flex-col gap-3 glow-indigo">
-            {/* Playing Info */}
-            <div className="flex items-center justify-between gap-3 text-left">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="p-2 rounded-xl bg-indigo-600/10 text-indigo-400 shrink-0">
-                  <Volume2 className="w-4.5 h-4.5 animate-pulse" />
+          <div className="rounded-2xl border border-indigo-500/30 bg-slate-950/95 backdrop-blur-xl shadow-2xl p-5 flex flex-col gap-4 glow-indigo relative overflow-hidden">
+            {/* Ambient Background Glow */}
+            <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute bottom-0 left-0 w-24 h-24 bg-purple-500/10 rounded-full blur-2xl pointer-events-none" />
+
+            {/* Header: Title, Reciter Name & Sound Wave Visualizer */}
+            <div className="flex items-center justify-between gap-3 relative z-10">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600/20 to-purple-600/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0 shadow-md">
+                  <Volume2 className={`w-5 h-5 ${isPlaying ? 'animate-pulse text-indigo-300' : 'text-slate-400'}`} />
                 </div>
                 <div className="min-w-0">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-indigo-400">
-                    {lang === 'en' ? 'Reciting Surah' : 'সূরা তেলাওয়াত'} {selectedSurah.englishName}
+                  <span className="text-[9px] font-black uppercase tracking-wider text-indigo-400 block">
+                    {lang === 'en' ? 'Surah' : 'সূরা'} {selectedSurah.englishName}
                   </span>
-                  <p className="text-xs font-extrabold text-slate-100 truncate mt-0.5">
+                  <p className="text-xs font-black text-slate-100 truncate mt-0.5">
                     {currentQueueType === 'auzubillah' 
                       ? (lang === 'en' ? "A'udhu Billah" : "আউযুবিল্লাহ")
                       : currentQueueType === 'bismillah'
@@ -833,23 +893,49 @@ export default function QuranReader({
                 </div>
               </div>
 
-              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest bg-slate-950/40 px-2 py-0.5 rounded border border-slate-800 shrink-0">
+              {/* Bouncing Audio Wave Visualizer */}
+              <div className="flex items-end gap-0.5 h-6 px-1">
+                <div className={`bg-indigo-400 rounded-full transition-all duration-300 ${isPlaying ? 'animate-wave-bar h-5' : 'h-1.5'}`} style={{ width: '3px' }} />
+                <div className={`bg-indigo-400 rounded-full transition-all duration-300 ${isPlaying ? 'animate-wave-bar h-6 animation-delay-200' : 'h-2'}`} style={{ width: '3px' }} />
+                <div className={`bg-purple-400 rounded-full transition-all duration-300 ${isPlaying ? 'animate-wave-bar h-4 animation-delay-400' : 'h-1'}`} style={{ width: '3px' }} />
+                <div className={`bg-purple-400 rounded-full transition-all duration-300 ${isPlaying ? 'animate-wave-bar h-5 animation-delay-100' : 'h-2.5'}`} style={{ width: '3px' }} />
+                <div className={`bg-indigo-400 rounded-full transition-all duration-300 ${isPlaying ? 'animate-wave-bar h-3 animation-delay-600' : 'h-1.5'}`} style={{ width: '3px' }} />
+              </div>
+            </div>
+
+            {/* Reciter Badge & Reciter Subtitle */}
+            <div className="flex justify-between items-center bg-slate-900/60 border border-slate-800/60 rounded-xl px-3 py-1.5 relative z-10">
+              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest">
+                {lang === 'en' ? 'Reciter' : 'ক্বারী'}
+              </span>
+              <span className="text-[10px] font-extrabold text-slate-300 truncate">
                 {lang === 'bn' ? selectedReciter.nameBn : selectedReciter.name}
               </span>
             </div>
 
-            {/* Progress Bar Status */}
-            <div className="w-full bg-slate-950/50 rounded-full h-1 overflow-hidden">
-              <div className={`h-full bg-indigo-500 rounded-full ${isPlaying ? 'w-full transition-all duration-[20s] linear' : 'w-1/2'}`}></div>
+            {/* Slider / Timeline & Timers */}
+            <div className="space-y-1.5 relative z-10">
+              <input
+                type="range"
+                min="0"
+                max={duration || 100}
+                value={currentTime}
+                onChange={handleSeek}
+                className="w-full h-1.5 bg-slate-900 rounded-lg appearance-none cursor-pointer accent-indigo-500 hover:accent-indigo-400 focus:outline-none"
+              />
+              <div className="flex justify-between items-center text-[10px] font-mono text-slate-500 font-bold">
+                <span>{formatTime(currentTime)}</span>
+                <span>{formatTime(duration)}</span>
+              </div>
             </div>
 
-            {/* Control Buttons */}
-            <div className="flex items-center justify-between gap-4 pt-1">
-              {/* Continuous Play Toggle */}
+            {/* Controls: Skip Prev, Play/Pause, Skip Next, Stop & Auto-Next Toggle */}
+            <div className="flex items-center justify-between gap-4 pt-1 relative z-10 border-t border-slate-900/85">
+              {/* Continuous Play (Auto-Next) Toggle */}
               <button
                 type="button"
                 onClick={() => setContinuousPlay(!continuousPlay)}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[10px] font-bold uppercase transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-[9px] font-bold uppercase transition-all cursor-pointer select-none active:scale-[0.98] ${
                   continuousPlay
                     ? 'bg-indigo-600/15 border-indigo-500/30 text-indigo-400'
                     : 'bg-transparent border-slate-800 text-slate-500 hover:text-slate-300'
@@ -860,26 +946,46 @@ export default function QuranReader({
                 <span>{lang === 'en' ? 'Auto-Next' : 'অটো-নেক্সট'}</span>
               </button>
 
-              {/* Play/Pause & Stop Controls */}
+              {/* Playback Controls Group */}
               <div className="flex items-center gap-2">
+                {/* Skip Backward */}
+                <button
+                  type="button"
+                  onClick={handlePrevAyah}
+                  className="w-8 h-8 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-100 flex items-center justify-center transition-all cursor-pointer border border-slate-800 active:scale-90"
+                  title={lang === 'en' ? 'Previous Ayah' : 'পূর্ববর্তী আয়াত'}
+                >
+                  <SkipBack className="w-4 h-4 fill-current" />
+                </button>
+
                 {/* Play/Pause Toggle */}
                 <button
                   type="button"
                   onClick={() => handlePlayPause(playingAyahId)}
-                  className="w-8 h-8 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center transition-all cursor-pointer border-0 active:scale-90"
+                  className="w-10 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center transition-all cursor-pointer border-0 active:scale-90 shadow-md shadow-indigo-600/20"
                 >
                   {isPlaying ? (
-                    <Pause className="w-4 h-4 fill-current" />
+                    <Pause className="w-4.5 h-4.5 fill-current" />
                   ) : (
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                    <Play className="w-4.5 h-4.5 fill-current ml-0.5" />
                   )}
+                </button>
+
+                {/* Skip Forward */}
+                <button
+                  type="button"
+                  onClick={handleNextAyah}
+                  className="w-8 h-8 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-100 flex items-center justify-center transition-all cursor-pointer border border-slate-800 active:scale-90"
+                  title={lang === 'en' ? 'Next Ayah' : 'পরবর্তী আয়াত'}
+                >
+                  <SkipForward className="w-4 h-4 fill-current" />
                 </button>
 
                 {/* Stop */}
                 <button
                   type="button"
                   onClick={handleStopAudio}
-                  className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition-all cursor-pointer border border-slate-700 active:scale-90"
+                  className="w-8 h-8 rounded-xl bg-slate-900 hover:bg-rose-950/20 hover:border-rose-900/30 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-all cursor-pointer border border-slate-800 active:scale-90"
                   title={lang === 'en' ? 'Stop Recitation' : 'বন্ধ করুন'}
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />

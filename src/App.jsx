@@ -7,11 +7,20 @@ import ExpenseTracker from './components/ExpenseTracker';
 import LoanManager from './components/LoanManager';
 import Analytics from './components/Analytics';
 import SettingsPanel from './components/SettingsPanel';
+import ExportPanel from './components/ExportPanel';
+import DocumentationPanel from './components/DocumentationPanel';
 import DailyVerseCard from './components/DailyVerseCard';
 import DailyHadithCard from './components/DailyHadithCard';
 import DailyDuaCard from './components/DailyDuaCard';
 import QuranReader from './components/QuranReader';
+import HadithReader from './components/HadithReader';
 import AuthPage from './components/AuthPage';
+import ClockWidget from './components/ClockWidget';
+import {
+  getSyncConfig,
+  touchLocalCloudState,
+  syncWithGitHubGist,
+} from './utils/gistSync';
 import { 
   Wallet, 
   ArrowLeftRight, 
@@ -36,7 +45,10 @@ import {
   ChevronDown,
   ChevronsUp,
   ChevronsDown,
-  LogOut
+  LogOut,
+  Key,
+  Lock,
+  RefreshCw
 } from 'lucide-react';
 
 export default function App() {
@@ -50,7 +62,15 @@ export default function App() {
     return `${now.getFullYear()}-${month}`;
   });
 
-  const [currentUser, setCurrentUser] = useState(null);
+  const [currentUser, setCurrentUser] = useState(() => {
+    const saved = localStorage.getItem('expense_hub_current_user');
+    try {
+      return saved ? JSON.parse(saved) : null;
+    } catch (e) {
+      return null;
+    }
+  });
+  const [guestMode, setGuestMode] = useState(false);
 
   const [expenses, setExpenses] = useState([]);
   const [loans, setLoans] = useState([]);
@@ -60,6 +80,31 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [activeModal, setActiveModal] = useState(null); // 'terms' | 'privacy' | 'storage' | 'install' | null
   const [deferredPrompt, setDeferredPrompt] = useState(null);
+  
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [swRegistration, setSwRegistration] = useState(null);
+  
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone || document.referrer.includes('android-app://');
+
+  useEffect(() => {
+    const handleUpdate = (e) => {
+      setUpdateAvailable(true);
+      setSwRegistration(e.detail);
+    };
+    window.addEventListener('swUpdateAvailable', handleUpdate);
+    return () => window.removeEventListener('swUpdateAvailable', handleUpdate);
+  }, []);
+
+  const handleUpgradeApp = () => {
+    if (swRegistration && swRegistration.waiting) {
+      swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        window.location.reload();
+      });
+    } else {
+      window.location.reload();
+    }
+  };
 
   const [showWelcome, setShowWelcome] = useState(true);
   const [showScrollUp, setShowScrollUp] = useState(false);
@@ -68,8 +113,69 @@ export default function App() {
     const saved = localStorage.getItem('expense_hub_reflections_collapsed');
     return saved ? JSON.parse(saved) : false;
   });
-  const [currentView, setCurrentView] = useState('main'); // 'main' | 'quran'
+  const [hadithCardCollapsed, setHadithCardCollapsed] = useState(false);
+  const [currentView, setCurrentView] = useState('main'); // 'main' | 'quran' | 'hadith'
   const [currentDateTime, setCurrentDateTime] = useState(new Date());
+
+  // GitHub Secret Gist Cloud Sync State
+  const [syncStatus, setSyncStatus] = useState(() => {
+    const cfg = getSyncConfig();
+    if (!cfg.token) return { state: 'idle', message: '' };
+    return cfg.lastSyncedAt
+      ? { state: 'synced', message: `Last synced: ${new Date(cfg.lastSyncedAt).toLocaleTimeString()}`, lastSyncedAt: cfg.lastSyncedAt }
+      : { state: 'idle', message: 'Ready to sync' };
+  });
+  const syncDebounceRef = useRef(null);
+  const pendingLocalEditRef = useRef(false);
+  const currentUserRef = useRef(currentUser);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const handleRemoteApplied = (remoteState) => {
+    const user = currentUserRef.current;
+    if (user) {
+      const uExp = localStorage.getItem(`expense_hub_${user.mobile}_expenses`);
+      const uLoans = localStorage.getItem(`expense_hub_${user.mobile}_loans`);
+      const uIncomes = localStorage.getItem(`expense_hub_${user.mobile}_incomes`);
+      setExpenses(uExp ? JSON.parse(uExp) : []);
+      setLoans(uLoans ? JSON.parse(uLoans) : []);
+      setIncomes(uIncomes ? JSON.parse(uIncomes) : {});
+    }
+    if (remoteState?.lang) setLang(remoteState.lang);
+    if (remoteState?.theme) setTheme(remoteState.theme);
+  };
+
+  const runCloudSync = (manual = false) => {
+    return syncWithGitHubGist(manual, {
+      onStatus: (status) => setSyncStatus(status),
+      onRemoteApplied: handleRemoteApplied,
+    });
+  };
+
+  const scheduleDebouncedSync = () => {
+    touchLocalCloudState();
+    const cfg = getSyncConfig();
+    if (!cfg.token || cfg.autoSync === false) return;
+    if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
+    syncDebounceRef.current = setTimeout(() => {
+      runCloudSync(false);
+    }, 1800);
+  };
+
+  // Run auto-sync 1000ms after page load
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const cfg = getSyncConfig();
+      if (cfg.token && cfg.autoSync !== false) {
+        runCloudSync(false);
+      }
+    }, 1000);
+    return () => {
+      clearTimeout(timer);
+      if (syncDebounceRef.current) clearTimeout(syncDebounceRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -147,26 +253,42 @@ export default function App() {
     }
   }, [currentUser]);
 
-  // Clear any existing stored current user to ensure session does not persist across page reloads
+  // Sync currentUser with localStorage to preserve session across page refreshes
   useEffect(() => {
-    localStorage.removeItem('expense_hub_current_user');
-  }, []);
+    if (currentUser) {
+      localStorage.setItem('expense_hub_current_user', JSON.stringify(currentUser));
+    } else {
+      localStorage.removeItem('expense_hub_current_user');
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     if (currentUser) {
       localStorage.setItem(`expense_hub_${currentUser.mobile}_expenses`, JSON.stringify(expenses));
+      if (pendingLocalEditRef.current) {
+        pendingLocalEditRef.current = false;
+        scheduleDebouncedSync();
+      }
     }
   }, [expenses, currentUser]);
 
   useEffect(() => {
     if (currentUser) {
       localStorage.setItem(`expense_hub_${currentUser.mobile}_loans`, JSON.stringify(loans));
+      if (pendingLocalEditRef.current) {
+        pendingLocalEditRef.current = false;
+        scheduleDebouncedSync();
+      }
     }
   }, [loans, currentUser]);
 
   useEffect(() => {
     if (currentUser) {
       localStorage.setItem(`expense_hub_${currentUser.mobile}_incomes`, JSON.stringify(incomes));
+      if (pendingLocalEditRef.current) {
+        pendingLocalEditRef.current = false;
+        scheduleDebouncedSync();
+      }
     }
   }, [incomes, currentUser]);
 
@@ -180,7 +302,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
 
-    const IDLE_TIME = 5 * 60 * 1000; // 5 minutes in ms
+    const IDLE_TIME = 10 * 60 * 1000; // 10 minutes in ms
     let timeoutId;
     let intervalId;
 
@@ -188,8 +310,8 @@ export default function App() {
       setCurrentUser(null);
       showToast(
         lang === 'en'
-          ? "Logged out due to 5 minutes of inactivity."
-          : "৫ মিনিট নিষ্ক্রিয়তার কারণে লগ আউট করা হয়েছে।"
+          ? "Logged out due to 10 minutes of inactivity."
+          : "১০ মিনিট নিষ্ক্রিয়তার কারণে লগ আউট করা হয়েছে।"
       );
     };
 
@@ -219,7 +341,7 @@ export default function App() {
     };
 
     // Events to monitor for user activity
-    const events = ['mousemove', 'mousedown', 'keypress', 'scroll', 'touchstart', 'focus', 'click'];
+    const events = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'focus', 'click'];
     events.forEach(event => window.addEventListener(event, handleActivity, { passive: true }));
 
     // Document visibility change check (handles tab wake up / device unlock)
@@ -272,6 +394,7 @@ export default function App() {
 
   // 5. Handlers
   const handleSaveIncome = (amount) => {
+    pendingLocalEditRef.current = true;
     setIncomes(prev => ({
       ...prev,
       [currentMonth]: amount
@@ -281,6 +404,7 @@ export default function App() {
 
   // Expense Handlers
   const handleAddExpense = (payload) => {
+    pendingLocalEditRef.current = true;
     const newItem = {
       ...payload,
       id: 'exp_' + Math.random().toString(36).substr(2, 9)
@@ -290,17 +414,20 @@ export default function App() {
   };
 
   const handleUpdateExpense = (id, payload) => {
+    pendingLocalEditRef.current = true;
     setExpenses(prev => prev.map(item => item.id === id ? { ...item, ...payload } : item));
     showToast(t.toastSuccessEdit);
   };
 
   const handleDeleteExpense = (id) => {
+    pendingLocalEditRef.current = true;
     setExpenses(prev => prev.filter(item => item.id !== id));
     showToast(t.toastSuccessDelete);
   };
 
   // Loan Handlers
   const handleAddLoan = (payload) => {
+    pendingLocalEditRef.current = true;
     const newItem = {
       ...payload,
       id: 'loan_' + Math.random().toString(36).substr(2, 9)
@@ -310,11 +437,13 @@ export default function App() {
   };
 
   const handleUpdateLoan = (id, payload) => {
+    pendingLocalEditRef.current = true;
     setLoans(prev => prev.map(item => item.id === id ? { ...item, ...payload } : item));
     showToast(t.toastSuccessEdit);
   };
 
   const handleDeleteLoan = (id) => {
+    pendingLocalEditRef.current = true;
     setLoans(prev => prev.filter(item => item.id !== id));
     showToast(t.toastSuccessDelete);
   };
@@ -329,10 +458,12 @@ export default function App() {
       localStorage.removeItem(`expense_hub_${currentUser.mobile}_loans`);
       localStorage.removeItem(`expense_hub_${currentUser.mobile}_incomes`);
     }
+    scheduleDebouncedSync();
     showToast(t.toastReset);
   };
 
   const handleImportAll = (importedData) => {
+    pendingLocalEditRef.current = true;
     if (importedData.expenses) setExpenses(importedData.expenses);
     if (importedData.loans) setLoans(importedData.loans);
     if (importedData.incomes) setIncomes(importedData.incomes);
@@ -343,154 +474,162 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  if (!currentUser) {
+  if (!currentUser && !guestMode) {
     return (
       <AuthPage 
         lang={lang} 
-        onLoginSuccess={(user) => setCurrentUser(user)} 
-      />
-    );
-  }
-
-  if (currentView === 'quran') {
-    return (
-      <QuranReader 
-        lang={lang} 
         setLang={setLang}
-        t={t} 
-        onClose={() => setCurrentView('main')} 
-        currentUser={currentUser}
-        currentDateTime={currentDateTime}
-        theme={theme}
-        setTheme={setTheme}
-        handleLogout={handleLogout}
+        onLoginSuccess={(user) => {
+          setCurrentUser(user);
+          setGuestMode(false);
+        }} 
+        onGuestAccess={() => setGuestMode(true)}
       />
     );
   }
 
   return (
     <div className="min-h-screen flex flex-col antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+      
+      {/* Full Screen Views */}
+      {currentView === 'quran' && (
+        <div className="fixed inset-0 z-50 bg-slate-950 overflow-y-auto">
+          <QuranReader lang={lang} onBack={() => setCurrentView('main')} />
+        </div>
+      )}
+
+      {currentView === 'hadith' && (
+        <div className="fixed inset-0 z-50 bg-slate-950 overflow-y-auto">
+          <HadithReader lang={lang} onBack={() => setCurrentView('main')} />
+        </div>
+      )}
+
       {/* Welcome Screen Overlay */}
       {showWelcome && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950 overflow-y-auto p-4 md:p-6 text-slate-100">
-          {/* Ambient blur backgrounds */}
-          <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-indigo-600/10 blur-[100px] pointer-events-none" />
-          <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-amber-500/10 blur-[100px] pointer-events-none" />
+        <div className="fixed inset-0 z-[100] flex flex-col bg-slate-950 overflow-y-auto text-slate-100">
+          <div className="w-full shrink-0">
+            <MarqueeBanner lang={lang} loans={loans} />
+          </div>
+          <div className="flex-1 flex items-center justify-center p-4 md:p-6 relative">
+            {/* Ambient blur backgrounds */}
+            <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-indigo-600/10 blur-[100px] pointer-events-none" />
+            <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-amber-500/10 blur-[100px] pointer-events-none" />
 
-          {/* Central Glassmorphic Card */}
-          <div className="relative max-w-lg w-full p-6 md:p-8 rounded-3xl border border-slate-800/80 bg-slate-900/60 backdrop-blur-xl shadow-2xl flex flex-col items-center text-center animate-fadeIn my-auto max-h-[92vh] overflow-y-auto scrollbar-thin">
-            
-            {/* Elegant logo with subtle hover scaling */}
-            <div className="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-indigo-600/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 mb-5 shadow-lg glow-indigo transition-transform duration-500 hover:scale-105">
-              <Wallet className="w-8 h-8 md:w-10 md:h-10 text-indigo-400" />
-            </div>
+            {/* Central Glassmorphic Card */}
+            <div className="relative max-w-lg w-full p-6 md:p-8 rounded-3xl border border-slate-800/80 bg-slate-900/60 backdrop-blur-xl shadow-2xl flex flex-col items-center text-center animate-fadeIn my-auto max-h-[85vh] overflow-y-auto scrollbar-thin">
+              
+              {/* Elegant logo with subtle hover scaling */}
+              <div className="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-indigo-600/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 mb-5 shadow-lg glow-indigo transition-transform duration-500 hover:scale-105">
+                <Wallet className="w-8 h-8 md:w-10 md:h-10 text-indigo-400" />
+              </div>
 
-            {/* Titles */}
-            <h2 className="text-xl md:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-indigo-200 via-slate-100 to-purple-200 bg-clip-text text-transparent mb-2 leading-tight">
-              {t.welcomeTitle}
-            </h2>
-            <p className="text-xs md:text-sm text-slate-400 max-w-sm mb-6 leading-relaxed">
-              {t.welcomeSubtitle}
-            </p>
+              {/* Titles */}
+              <h2 className="text-xl md:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-indigo-200 via-slate-100 to-purple-200 bg-clip-text text-transparent mb-2 leading-tight">
+                {t.welcomeTitle}
+              </h2>
+              <p className="text-xs md:text-sm text-slate-400 max-w-sm mb-6 leading-relaxed">
+                {t.welcomeSubtitle}
+              </p>
 
-            {/* Core features listing */}
-            <div className="w-full text-left space-y-3.5 mb-7">
-              {/* Feature 1 */}
-              <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
-                <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
-                  <CreditCard className="w-4 h-4" />
+              {/* Core features listing */}
+              <div className="w-full text-left space-y-3.5 mb-7">
+                {/* Feature 1 */}
+                <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
+                  <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
+                    <CreditCard className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-200">{t.featureExpenses}</h3>
+                    <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featureExpensesDesc}</p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-200">{t.featureExpenses}</h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featureExpensesDesc}</p>
+
+                {/* Feature 2 */}
+                <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
+                  <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
+                    <ArrowLeftRight className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-200">{t.featureLoans}</h3>
+                    <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featureLoansDesc}</p>
+                  </div>
+                </div>
+
+                {/* Feature 3 */}
+                <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
+                  <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
+                    <BookOpen className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-200">{t.featureReflections}</h3>
+                    <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featureReflectionsDesc}</p>
+                  </div>
+                </div>
+
+                {/* Feature 4 */}
+                <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
+                  <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
+                    <ShieldCheck className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-200">{t.featurePrivacy}</h3>
+                    <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featurePrivacyDesc}</p>
+                  </div>
                 </div>
               </div>
 
-              {/* Feature 2 */}
-              <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
-                <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
-                  <ArrowLeftRight className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-200">{t.featureLoans}</h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featureLoansDesc}</p>
-                </div>
-              </div>
-
-              {/* Feature 3 */}
-              <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
-                <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
-                  <BookOpen className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-200">{t.featureReflections}</h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featureReflectionsDesc}</p>
-                </div>
-              </div>
-
-              {/* Feature 4 */}
-              <div className="flex gap-3 p-3 rounded-2xl border border-slate-800/50 bg-slate-900/30">
-                <div className="p-2 h-fit rounded-lg bg-indigo-600/15 text-indigo-400 border border-indigo-500/10 shrink-0">
-                  <ShieldCheck className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-200">{t.featurePrivacy}</h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{t.featurePrivacyDesc}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Enter Button & Language Toggle */}
-            <div className="w-full space-y-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowWelcome(false);
-                  // Ensure scroll handlers run after entering
-                  setTimeout(() => {
-                    window.dispatchEvent(new Event('scroll'));
-                  }, 100);
-                }}
-                className="group relative w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-bold text-xs transition-all duration-300 shadow-lg hover:shadow-indigo-500/10 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 border-0"
-              >
-                <span>{t.enterLedger}</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-300" />
-              </button>
-
-              {/* Welcoming screen language picker */}
-              <div className="flex justify-center items-center gap-2 pt-2">
+              {/* Enter Button & Language Toggle */}
+              <div className="w-full space-y-4">
                 <button
                   type="button"
-                  onClick={() => setLang('en')}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold uppercase transition-all border-0 ${
-                    lang === 'en'
-                      ? 'bg-slate-800 text-indigo-400 border border-slate-700'
-                      : 'text-slate-500 hover:text-slate-300'
-                  }`}
+                  onClick={() => {
+                    setShowWelcome(false);
+                    // Ensure scroll handlers run after entering
+                    setTimeout(() => {
+                      window.dispatchEvent(new Event('scroll'));
+                    }, 100);
+                  }}
+                  className="group relative w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-bold text-xs transition-all duration-300 shadow-lg hover:shadow-indigo-500/10 active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 border-0"
                 >
-                  English
+                  <span>{t.enterLedger}</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-300" />
                 </button>
-                <div className="w-1 h-1 rounded-full bg-slate-800" />
-                <button
-                  type="button"
-                  onClick={() => setLang('bn')}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold uppercase transition-all border-0 ${
-                    lang === 'bn'
-                      ? 'bg-slate-800 text-indigo-400 border border-slate-700'
-                      : 'text-slate-500 hover:text-slate-300'
-                  }`}
-                >
-                  বাংলা
-                </button>
-              </div>
-            </div>
 
+                {/* Welcoming screen language picker */}
+                <div className="flex justify-center items-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setLang('en')}
+                    className={`px-3 py-1 rounded-lg text-[10px] font-bold uppercase transition-all border-0 ${
+                      lang === 'en'
+                        ? 'bg-slate-800 text-indigo-400 border border-slate-700'
+                        : 'text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    English
+                  </button>
+                  <div className="w-1 h-1 rounded-full bg-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => setLang('bn')}
+                    className={`px-3 py-1 rounded-lg text-[10px] font-bold uppercase transition-all border-0 ${
+                      lang === 'bn'
+                        ? 'bg-slate-800 text-indigo-400 border border-slate-700'
+                        : 'text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    বাংলা
+                  </button>
+                </div>
+              </div>
+
+            </div>
           </div>
         </div>
       )}
       
       {/* Top Notice Marquee Banner */}
-      <MarqueeBanner lang={lang} />
+      <MarqueeBanner lang={lang} loans={loans} />
 
       {/* Main Premium Navbar */}
       <header className="w-full border-b backdrop-blur-md relative md:sticky md:top-0 z-40 panel-container">
@@ -511,32 +650,48 @@ export default function App() {
             </div>
           </div>
 
-          {/* User & Live Clock Info */}
-          {currentUser && (
+          {/* User Info */}
+          {(currentUser || guestMode) && (
             <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5 text-center sm:text-left text-[10px] font-extrabold tracking-wide text-slate-400 bg-slate-950/20 border border-slate-800/40 rounded-xl px-3 py-1.5 md:py-2">
               <div className="flex items-center justify-center sm:justify-start gap-1.5 text-indigo-400 uppercase">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
-                <span>{lang === 'en' ? 'User:' : 'ব্যবহারকারী:'} <span className="text-slate-100 font-black">{currentUser.name}</span></span>
-              </div>
-              <span className="hidden sm:inline text-slate-800 font-normal">|</span>
-              <div className="text-slate-300 font-mono tracking-tight select-all">
-                {currentDateTime.toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-US', { dateStyle: 'medium', timeStyle: 'medium' })}
+                <span className={`w-1.5 h-1.5 rounded-full ${guestMode ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500 animate-pulse'} shrink-0`}></span>
+                <span>
+                  {lang === 'en' ? 'User:' : 'ব্যবহারকারী:'}{' '}
+                  <span className="text-slate-100 font-black">
+                    {guestMode ? (lang === 'en' ? 'Guest' : 'অতিথি') : currentUser.name}
+                  </span>
+                </span>
               </div>
             </div>
           )}
 
           {/* Controls: Theme & Language Switchers */}
           <div className="flex items-center gap-3">
+            {/* Upgrade App Button */}
+            {updateAvailable && (
+              <button
+                type="button"
+                onClick={handleUpgradeApp}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-extrabold uppercase transition-all cursor-pointer border-0 shadow-lg shadow-emerald-600/20 animate-pulse"
+                title={lang === 'en' ? 'New Update Available! Click to Upgrade App.' : 'নতুন আপডেট পাওয়া গেছে! অ্যাপ আপডেট করতে ক্লিক করুন।'}
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-white shrink-0 animate-spin" />
+                <span>{lang === 'en' ? 'Upgrade' : 'আপডেট করুন'}</span>
+              </button>
+            )}
+
             {/* Install / Shortcut Button */}
-            <button
-              type="button"
-              onClick={() => setActiveModal('install')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg panel-container text-[10px] font-extrabold uppercase text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/5 transition-all cursor-pointer border-0"
-              title={lang === 'en' ? 'Install App / Add Shortcut' : 'অ্যাপ ইনস্টল / শর্টকাট যোগ'}
-            >
-              <Download className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-              <span className="hidden sm:inline">{lang === 'en' ? 'Add Shortcut' : 'শর্টকাট যোগ'}</span>
-            </button>
+            {!isStandalone && (
+              <button
+                type="button"
+                onClick={() => setActiveModal('install')}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg panel-container text-[10px] font-extrabold uppercase text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/5 transition-all cursor-pointer border-0"
+                title={lang === 'en' ? 'Install App / Add Shortcut' : 'অ্যাপ ইনস্টল / শর্টকাট যোগ'}
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span className="hidden sm:inline">{lang === 'en' ? 'Add Shortcut' : 'শর্টকাট যোগ'}</span>
+              </button>
+            )}
             {/* Theme Selector */}
             <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg panel-container">
               <Palette className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
@@ -582,8 +737,8 @@ export default function App() {
               </button>
             </div>
 
-            {/* Logout Button */}
-            {currentUser && (
+            {/* Logout / Sign In Button */}
+            {currentUser ? (
               <button
                 type="button"
                 onClick={handleLogout}
@@ -593,7 +748,20 @@ export default function App() {
                 <LogOut className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                 <span className="hidden sm:inline">{lang === 'en' ? 'Log Out' : 'লগ আউট'}</span>
               </button>
-            )}
+            ) : guestMode ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setGuestMode(false);
+                  setCurrentView('main');
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg panel-container text-[10px] font-extrabold uppercase text-indigo-400 hover:text-indigo-350 hover:bg-indigo-500/5 transition-all cursor-pointer border-0 animate-fadeIn"
+                title={lang === 'en' ? 'Sign In' : 'লগইন করুন'}
+              >
+                <Key className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span>{lang === 'en' ? 'Sign In' : 'লগইন'}</span>
+              </button>
+            ) : null}
           </div>
 
         </div>
@@ -602,6 +770,9 @@ export default function App() {
       {/* Main Body */}
       <main className="max-w-7xl mx-auto px-4 py-8 flex-1 w-full space-y-8">
         
+        {/* Time & Date Section */}
+        <ClockWidget lang={lang} />
+
         {/* Dropdown Selector */}
         <LedgerSelector 
           currentMonth={currentMonth} 
@@ -639,6 +810,70 @@ export default function App() {
             <span>{lang === 'en' ? 'Explore Quran' : 'কুরআন প্রবেশ করুন'}</span>
             <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </button>
+        </div>
+
+        {/* Hadith Explorer Entry Card (Minimizable) */}
+        <div className="panel-container border border-slate-800/80 bg-gradient-to-tr from-emerald-900/10 via-teal-900/5 to-slate-900/20 rounded-3xl overflow-hidden transition-all duration-300 shadow-md">
+          <div 
+            onClick={() => setHadithCardCollapsed(!hadithCardCollapsed)}
+            className="flex items-center justify-between p-5 cursor-pointer hover:bg-slate-800/20 transition-all duration-300 select-none group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0 text-left w-full sm:w-auto">
+              <div className="p-3 rounded-2xl bg-emerald-600/15 border border-emerald-500/20 text-emerald-400 group-hover:scale-105 transition-transform shrink-0 shadow-md shadow-emerald-500/20">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black uppercase tracking-wider text-slate-100 flex items-center gap-1.5">
+                  {lang === 'en' ? 'Hadith Explorer' : 'হাদিস এক্সপ্লোরার'}
+                  <span className="text-[9px] font-black uppercase bg-emerald-600/20 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                    {lang === 'en' ? 'Sihah Sittah' : 'সিহাহ সিত্তাহ'}
+                  </span>
+                </h3>
+                {!hadithCardCollapsed && (
+                  <p className="text-[10px] text-slate-400 mt-1 leading-relaxed max-w-md">
+                    {lang === 'en'
+                      ? 'Read all 6 Sahih Hadith books with Arabic, Bengali, English and Isnaad.'
+                      : '৬টি সহীহ হাদিস গ্রন্থ আরবি, বাংলা, ইংরেজি এবং সনদসহ পাঠ করুন।'}
+                  </p>
+                )}
+              </div>
+            </div>
+            
+            <div className="flex items-center gap-4">
+              {!hadithCardCollapsed && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCurrentView('hadith');
+                  }}
+                  className="hidden sm:flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold text-xs active:scale-[0.98] transition-all cursor-pointer shadow-lg hover:shadow-emerald-500/10 border-0 shrink-0"
+                >
+                  <span>{lang === 'en' ? 'Explore Hadith' : 'হাদিস প্রবেশ করুন'}</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </button>
+              )}
+              {hadithCardCollapsed ? (
+                <ChevronDown className="w-5 h-5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
+              ) : (
+                <ChevronUp className="w-5 h-5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
+              )}
+            </div>
+          </div>
+
+          {/* Mobile Action Button when not collapsed */}
+          {!hadithCardCollapsed && (
+            <div className="sm:hidden px-5 pb-5 pt-2">
+              <button
+                type="button"
+                onClick={() => setCurrentView('hadith')}
+                className="w-full flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold text-xs active:scale-[0.98] transition-all cursor-pointer shadow-lg hover:shadow-emerald-500/10 border-0 shrink-0"
+              >
+                <span>{lang === 'en' ? 'Explore Hadith' : 'হাদিস প্রবেশ করুন'}</span>
+                <ArrowRight className="w-4 h-4 transition-transform" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Daily Reflections Section (Quran, Hadith & Dua) */}
@@ -730,7 +965,32 @@ export default function App() {
 
         {/* Tab Panels */}
         <div className="space-y-8 animate-fadeIn">
-          {activeTab === 'expenses' ? (
+          {guestMode ? (
+            <div className="glass-card rounded-3xl p-8 border border-indigo-500/20 bg-slate-900/40 backdrop-blur-xl shadow-2xl flex flex-col items-center text-center space-y-4 max-w-lg mx-auto my-8 animate-scaleUp">
+              <div className="p-4 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shrink-0">
+                <Lock className="w-8 h-8 text-indigo-400 animate-pulse" />
+              </div>
+              <h3 className="text-base font-extrabold text-slate-100 tracking-tight">
+                {lang === 'en' ? 'Login Required' : 'লগইন প্রয়োজন'}
+              </h3>
+              <p className="text-xs text-slate-400 leading-relaxed max-w-sm">
+                {lang === 'en' 
+                  ? 'To view your personal expense logs, loan balances, and data configurations, please sign in or register an account.'
+                  : 'আপনার ব্যক্তিগত খরচের হিসাব, দেনা-পাওনা লেজার এবং সেটিংস দেখতে অনুগ্রহ করে সাইন ইন অথবা রেজিস্টার করুন।'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setGuestMode(false);
+                  setCurrentView('main');
+                }}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-bold text-xs active:scale-[0.98] transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10 border-0 flex items-center gap-2"
+              >
+                <Key className="w-4 h-4" />
+                <span>{lang === 'en' ? 'Sign In / Register' : 'সাইন ইন / রেজিস্টার'}</span>
+              </button>
+            </div>
+          ) : activeTab === 'expenses' ? (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
               {/* Daily spends column */}
               <div className="lg:col-span-2 space-y-6">
@@ -780,18 +1040,42 @@ export default function App() {
           )}
         </div>
 
-        {/* Bottom Utility Card (Export/Import/Reset) */}
-        <SettingsPanel
-          expenses={expenses}
-          loans={loans}
-          onResetAll={handleResetAll}
-          onImportAll={handleImportAll}
-          showToast={showToast}
-          currentMonth={currentMonth}
-          lang={lang}
-          t={t}
-          onOpenStorageGuide={() => setActiveModal('storage')}
-        />
+        {/* Bottom Utility Card: Data Management */}
+        {!guestMode && (
+          <SettingsPanel
+            expenses={expenses}
+            loans={loans}
+            onResetAll={handleResetAll}
+            onImportAll={handleImportAll}
+            showToast={showToast}
+            currentMonth={currentMonth}
+            lang={lang}
+            t={t}
+            onOpenStorageGuide={() => setActiveModal('storage')}
+            currentUser={currentUser}
+            syncStatus={syncStatus}
+            setSyncStatus={setSyncStatus}
+            onSyncNow={runCloudSync}
+          />
+        )}
+
+        {/* Bottom Utility Card: Export Reports (separate section) */}
+        {!guestMode && (
+          <ExportPanel
+            expenses={expenses}
+            loans={loans}
+            lang={lang}
+            currentUser={currentUser}
+          />
+        )}
+
+        {/* Bottom Utility Card: Project Documentation & Manual (separate section) */}
+        {!guestMode && (currentUser?.name?.toLowerCase() === 'rkarim' || currentUser?.name?.toLowerCase() === 'reazul karim') && (
+          <DocumentationPanel
+            lang={lang}
+            currentUser={currentUser}
+          />
+        )}
 
       </main>
 
@@ -801,7 +1085,7 @@ export default function App() {
           <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-6 text-center sm:text-left">
             <p className="flex items-center gap-1 text-slate-400 font-medium justify-center sm:justify-start">
               <Sparkles className="w-3 h-3 text-indigo-500" />
-              © {new Date().getFullYear()} RKarim. {t.copyright}
+              {t.copyright}
             </p>
             <div className="flex items-center gap-3 justify-center">
               <button 
@@ -852,7 +1136,7 @@ export default function App() {
       {/* Modal Overlays for Legal & Guide */}
       {activeModal && (
         <div 
-          className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn"
+          className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 z-[100] animate-fadeIn"
           onClick={() => setActiveModal(null)}
         >
           <div 

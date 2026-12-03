@@ -224,4 +224,28 @@ input:focus, select:focus, textarea:focus {
   animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Sound Wave Animation utilities */
+@keyframes waveBounce {
+  0%, 100% {
+    transform: scaleY(0.15);
+  }
+  50% {
+    transform: scaleY(1.0);
+  }
+}
+
+.animate-wave-bar {
+  animation: waveBounce 0.8s ease-in-out infinite;
+  transform-origin: bottom;
+}
+
+.animation-delay-100 { animation-delay: 100ms; }
+.animation-delay-200 { animation-delay: 200ms; }
+.animation-delay-300 { animation-delay: 300ms; }
+.animation-delay-400 { animation-delay: 400ms; }
+.animation-delay-500 { animation-delay: 500ms; }
+.animation-delay-600 { animation-delay: 600ms; }
+.animation-delay-700 { animation-delay: 700ms; }
+
+
 

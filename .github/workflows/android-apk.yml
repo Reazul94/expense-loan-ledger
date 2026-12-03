@@ -1,0 +1,115 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies and build web bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 34 & Build-Tools 34.0.0
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Copy web bundle into mobile-app/assets and build APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          set -e
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+
+          rm -rf mobile-app/assets mobile-app/build
+          mkdir -p mobile-app/assets mobile-app/build/gen mobile-app/build/classes mobile-app/build/dex
+          cp -r dist/* mobile-app/assets/
+
+          "$BUILD_TOOLS/aapt2" compile --dir mobile-app/res -o mobile-app/build/compiled_res.zip
+          "$BUILD_TOOLS/aapt2" link \
+            -o mobile-app/build/unsigned.apk \
+            -I "$ANDROID_JAR" \
+            --manifest mobile-app/AndroidManifest.xml \
+            --java mobile-app/build/gen \
+            -A mobile-app/assets \
+            --auto-add-overlay \
+            mobile-app/build/compiled_res.zip
+
+          find mobile-app/src mobile-app/build/gen -name "*.java" > mobile-app/build/sources.txt
+          javac -source 11 -target 11 -classpath "$ANDROID_JAR" -d mobile-app/build/classes @mobile-app/build/sources.txt
+
+          find mobile-app/build/classes -name "*.class" > mobile-app/build/classes.txt
+          "$BUILD_TOOLS/d8" --min-api 24 --lib "$ANDROID_JAR" --output mobile-app/build/dex $(cat mobile-app/build/classes.txt)
+
+          (cd mobile-app/build/dex && zip -j ../unsigned.apk classes.dex)
+
+          "$BUILD_TOOLS/zipalign" -f -p 4 mobile-app/build/unsigned.apk mobile-app/build/aligned.apk
+
+          KEYSTORE_PATH="mobile-app/build/signing.jks"
+          KS_PASS="${ANDROID_KEYSTORE_PASS:-android}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-walletledger}"
+          KEY_PASS="${ANDROID_KEY_PASS:-android}"
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          else
+            keytool -genkey -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=Reazul, OU=Mobile, O=WalletLedger, L=Dhaka, S=Dhaka, C=BD"
+          fi
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out dist/WalletLedgerHub.apk \
+            mobile-app/build/aligned.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WalletLedgerHub-APK
+          path: dist/WalletLedgerHub.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/WalletLedgerHub.apk
+          generate_release_notes: true

@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Android build artifacts
+mobile-app/assets/
+mobile-app/build/
+mobile-app/*.jks
