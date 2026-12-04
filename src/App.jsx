@@ -15,6 +15,7 @@ import DailyDuaCard from './components/DailyDuaCard';
 import QuranReader from './components/QuranReader';
 import HadithReader from './components/HadithReader';
 import ClockWidget from './components/ClockWidget';
+import Sidebar from './components/Sidebar';
 import {
   getSyncConfig,
   touchLocalCloudState,
@@ -49,7 +50,8 @@ import {
   Key,
   Lock,
   RefreshCw,
-  Cloud
+  Cloud,
+  Menu
 } from 'lucide-react';
 
 export default function App() {
@@ -124,6 +126,9 @@ export default function App() {
   });
   const [hadithCardCollapsed, setHadithCardCollapsed] = useState(false);
   const [currentView, setCurrentView] = useState('main'); // 'main' | 'quran' | 'hadith'
+  const [activeSection, setActiveSection] = useState('dashboard'); // 'dashboard' | 'expenses' | 'loans' | 'reflections' | 'export' | 'settings' | 'docs'
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [currentDateTime, setCurrentDateTime] = useState(new Date());
 
   // GitHub Secret Gist Cloud Sync State
@@ -187,26 +192,38 @@ export default function App() {
   const [apkUpdate, setApkUpdate] = useState(null);
   const [apkUpdateDismissed, setApkUpdateDismissed] = useState(false);
 
-  // Sync Back Button (Android hardware back & Browser back) with modals and full-screen views
+  // Sync Back Button (Android hardware back & Browser back) with drawer, modals, views, and sections
   const currentViewRef = useRef(currentView);
   const activeModalRef = useRef(activeModal);
+  const activeSectionRef = useRef(activeSection);
+  const mobileSidebarOpenRef = useRef(mobileSidebarOpen);
   useEffect(() => { currentViewRef.current = currentView; }, [currentView]);
   useEffect(() => { activeModalRef.current = activeModal; }, [activeModal]);
+  useEffect(() => { activeSectionRef.current = activeSection; }, [activeSection]);
+  useEffect(() => { mobileSidebarOpenRef.current = mobileSidebarOpen; }, [mobileSidebarOpen]);
 
   useEffect(() => {
-    if (currentView !== 'main' || activeModal !== null) {
+    if (currentView !== 'main' || activeModal !== null || activeSection !== 'dashboard') {
       window.history.pushState({ appOverlay: true }, '');
     }
-  }, [currentView, activeModal]);
+  }, [currentView, activeModal, activeSection]);
 
   useEffect(() => {
     const handleBackAction = () => {
+      if (mobileSidebarOpenRef.current) {
+        setMobileSidebarOpen(false);
+        return true;
+      }
       if (activeModalRef.current !== null) {
         setActiveModal(null);
         return true;
       }
       if (currentViewRef.current !== 'main') {
         setCurrentView('main');
+        return true;
+      }
+      if (activeSectionRef.current !== 'dashboard') {
+        setActiveSection('dashboard');
         return true;
       }
       return false;
@@ -223,6 +240,16 @@ export default function App() {
       delete window.__handleAndroidBack;
     };
   }, []);
+
+  const handleSelectSidebarSection = (id) => {
+    if (id === 'quran' || id === 'hadith') {
+      setCurrentView(id);
+      return;
+    }
+    setCurrentView('main');
+    setActiveSection(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // Run auto-sync 1000ms after page load + auto version check 2000ms after load
   useEffect(() => {
@@ -649,27 +676,53 @@ export default function App() {
         </div>
       )}
       
-      {/* Top Notice Marquee Banner */}
-      <MarqueeBanner lang={lang} loans={loans} />
+      {/* Main App Shell with Responsive Sidebar */}
+      <div className="flex flex-1 min-w-0">
+        <Sidebar
+          activeSection={currentView === 'main' ? activeSection : currentView}
+          onSelectSection={handleSelectSidebarSection}
+          isOpenMobile={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+          isCollapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          lang={lang}
+          currentUser={currentUser}
+          syncStatus={syncStatus}
+          showDocs={currentUser?.name?.toLowerCase() === 'rkarim' || currentUser?.name?.toLowerCase() === 'reazul karim'}
+        />
 
-      {/* Main Premium Navbar */}
-      <header className="w-full border-b backdrop-blur-md relative md:sticky md:top-0 z-40 panel-container">
-        <div className="max-w-7xl mx-auto px-4 py-3 md:h-16 flex flex-col md:flex-row items-center justify-between gap-3 md:gap-0">
-          
-          {/* Logo / Title */}
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 shadow-md shadow-indigo-600/20 text-white">
-              <Wallet className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-xs sm:text-sm font-extrabold tracking-tight bg-gradient-to-r from-indigo-200 via-slate-100 to-purple-200 bg-clip-text text-transparent">
-                {t.title}
-              </h1>
-              <p className="text-[10px] text-slate-400 font-medium">
-                {t.subtitle}
-              </p>
-            </div>
-          </div>
+        <div className="flex-1 flex flex-col min-w-0">
+          {/* Top Notice Marquee Banner */}
+          <MarqueeBanner lang={lang} loans={loans} />
+
+          {/* Main Premium Navbar */}
+          <header className="w-full border-b backdrop-blur-md relative md:sticky md:top-0 z-40 panel-container">
+            <div className="max-w-7xl mx-auto px-4 py-3 md:h-16 flex flex-col md:flex-row items-center justify-between gap-3 md:gap-0">
+              
+              {/* Logo / Title + Mobile Sidebar Toggle */}
+              <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-start">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileSidebarOpen(true)}
+                    className="lg:hidden p-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 transition-all active:scale-95 cursor-pointer shrink-0"
+                    title={lang === 'en' ? 'Open Menu' : 'মেনু খুলুন'}
+                  >
+                    <Menu className="w-5 h-5" />
+                  </button>
+                  <div className="p-2 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 shadow-md shadow-indigo-600/20 text-white shrink-0">
+                    <Wallet className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h1 className="text-xs sm:text-sm font-extrabold tracking-tight bg-gradient-to-r from-indigo-200 via-slate-100 to-purple-200 bg-clip-text text-transparent truncate">
+                      {t.title}
+                    </h1>
+                    <p className="text-[10px] text-slate-400 font-medium truncate">
+                      {t.subtitle}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
           {/* User Info */}
           {(currentUser || guestMode) && (
@@ -827,229 +880,68 @@ export default function App() {
           </div>
         )}
         
-        {/* Time & Date Section */}
-        <ClockWidget lang={lang} />
+        {/* ── Section: Dashboard ── */}
+        {activeSection === 'dashboard' && (
+          <div className="space-y-8 animate-fadeIn">
+            <ClockWidget lang={lang} />
+            <LedgerSelector
+              currentMonth={currentMonth}
+              setCurrentMonth={setCurrentMonth}
+              lang={lang}
+              t={t}
+            />
+            <DashboardOverview
+              income={currentIncome}
+              onSaveIncome={handleSaveIncome}
+              totalExpenses={totalExpenses}
+              activeBorrowed={activeBorrowed}
+              activeLent={activeLent}
+              lang={lang}
+              t={t}
+            />
 
-        {/* Dropdown Selector */}
-        <LedgerSelector 
-          currentMonth={currentMonth} 
-          setCurrentMonth={setCurrentMonth} 
-          lang={lang} 
-          t={t} 
-        />
-
-        {/* Full Quran Explorer Entry Card */}
-        <div className="panel-container border border-slate-800/80 bg-gradient-to-tr from-indigo-900/10 via-purple-900/5 to-slate-900/20 rounded-3xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4 transition-all duration-300 hover:scale-[1.01] hover:shadow-xl hover:border-indigo-500/30 group">
-          <div className="flex items-center gap-3.5 min-w-0 text-left w-full sm:w-auto">
-            <div className="p-3 rounded-2xl bg-indigo-600/15 border border-indigo-500/20 text-indigo-400 group-hover:scale-105 transition-transform shrink-0 shadow-md glow-indigo">
-              <BookOpen className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-black uppercase tracking-wider text-slate-100 flex items-center gap-1.5">
-                {lang === 'en' ? 'Holy Quran Explorer' : 'পবিত্র আল-কুরআন এক্সপ্লোরার'}
-                <span className="text-[9px] font-black uppercase bg-indigo-600/20 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded-full">
-                  {lang === 'en' ? 'Full Quran' : 'পূর্ণাঙ্গ কুরআন'}
-                </span>
+            {/* Quick Access Function Cards */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-400 px-1">
+                {lang === 'en' ? 'Quick Functions' : 'দ্রুত ফাংশন'}
               </h3>
-              <p className="text-[10px] text-slate-400 mt-1 leading-relaxed max-w-md">
-                {lang === 'en'
-                  ? 'Read and search all 114 Surahs with complete Arabic script and Bengali translation.'
-                  : 'সম্পূর্ণ আরবি হরফ ও বাংলা অনুবাদসহ ১১৪টি সূরা সহজে সন্ধান করুন ও পাঠ করুন।'}
-              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                {[
+                  { id: 'expenses', label: lang === 'en' ? 'Expenses' : 'খরচ', icon: CreditCard, grad: 'from-sky-500/20 to-indigo-500/10 border-sky-500/30 text-sky-300' },
+                  { id: 'loans', label: lang === 'en' ? 'Loans' : 'দেনা-পাওনা', icon: ArrowLeftRight, grad: 'from-amber-500/20 to-orange-500/10 border-amber-500/30 text-amber-300' },
+                  { id: 'quran', label: lang === 'en' ? 'Holy Quran' : 'পবিত্র কুরআন', icon: BookOpen, grad: 'from-indigo-500/20 to-purple-500/10 border-indigo-500/30 text-indigo-300' },
+                  { id: 'hadith', label: lang === 'en' ? 'Hadith' : 'হাদিস', icon: BookOpen, grad: 'from-emerald-500/20 to-teal-500/10 border-emerald-500/30 text-emerald-300' },
+                  { id: 'reflections', label: lang === 'en' ? 'Reflections' : 'অনুপ্রেরণা', icon: Sparkles, grad: 'from-emerald-500/15 to-cyan-500/10 border-emerald-500/25 text-emerald-300' },
+                  { id: 'settings', label: lang === 'en' ? 'Cloud Sync' : 'ক্লাউড সিঙ্ক', icon: Cloud, grad: 'from-sky-500/15 to-cyan-500/10 border-sky-500/25 text-sky-300' },
+                ].map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => handleSelectSidebarSection(card.id)}
+                      className={`p-4 rounded-2xl bg-gradient-to-br ${card.grad} border flex flex-col items-center justify-center gap-2 text-center hover:scale-[1.03] active:scale-[0.98] transition-all cursor-pointer shadow-md`}
+                    >
+                      <Icon className="w-5 h-5 shrink-0" />
+                      <span className="text-xs font-bold">{card.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => setCurrentView('quran')}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-bold text-xs active:scale-[0.98] transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10 border-0 shrink-0"
-          >
-            <span>{lang === 'en' ? 'Explore Quran' : 'কুরআন প্রবেশ করুন'}</span>
-            <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-          </button>
-        </div>
-
-        {/* Hadith Explorer Entry Card (Minimizable) */}
-        <div className="panel-container border border-slate-800/80 bg-gradient-to-tr from-emerald-900/10 via-teal-900/5 to-slate-900/20 rounded-3xl overflow-hidden transition-all duration-300 shadow-md">
-          <div 
-            onClick={() => setHadithCardCollapsed(!hadithCardCollapsed)}
-            className="flex items-center justify-between p-5 cursor-pointer hover:bg-slate-800/20 transition-all duration-300 select-none group"
-          >
-            <div className="flex items-center gap-3.5 min-w-0 text-left w-full sm:w-auto">
-              <div className="p-3 rounded-2xl bg-emerald-600/15 border border-emerald-500/20 text-emerald-400 group-hover:scale-105 transition-transform shrink-0 shadow-md shadow-emerald-500/20">
-                <BookOpen className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-black uppercase tracking-wider text-slate-100 flex items-center gap-1.5">
-                  {lang === 'en' ? 'Hadith Explorer' : 'হাদিস এক্সপ্লোরার'}
-                  <span className="text-[9px] font-black uppercase bg-emerald-600/20 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full">
-                    {lang === 'en' ? 'Sihah Sittah' : 'সিহাহ সিত্তাহ'}
-                  </span>
-                </h3>
-                {!hadithCardCollapsed && (
-                  <p className="text-[10px] text-slate-400 mt-1 leading-relaxed max-w-md">
-                    {lang === 'en'
-                      ? 'Read all 6 Sahih Hadith books with Arabic, Bengali, English and Isnaad.'
-                      : '৬টি সহীহ হাদিস গ্রন্থ আরবি, বাংলা, ইংরেজি এবং সনদসহ পাঠ করুন।'}
-                  </p>
-                )}
-              </div>
-            </div>
-            
-            <div className="flex items-center gap-4">
-              {!hadithCardCollapsed && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCurrentView('hadith');
-                  }}
-                  className="hidden sm:flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold text-xs active:scale-[0.98] transition-all cursor-pointer shadow-lg hover:shadow-emerald-500/10 border-0 shrink-0"
-                >
-                  <span>{lang === 'en' ? 'Explore Hadith' : 'হাদিস প্রবেশ করুন'}</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                </button>
-              )}
-              {hadithCardCollapsed ? (
-                <ChevronDown className="w-5 h-5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
-              ) : (
-                <ChevronUp className="w-5 h-5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
-              )}
-            </div>
-          </div>
-
-          {/* Mobile Action Button when not collapsed */}
-          {!hadithCardCollapsed && (
-            <div className="sm:hidden px-5 pb-5 pt-2">
-              <button
-                type="button"
-                onClick={() => setCurrentView('hadith')}
-                className="w-full flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold text-xs active:scale-[0.98] transition-all cursor-pointer shadow-lg hover:shadow-emerald-500/10 border-0 shrink-0"
-              >
-                <span>{lang === 'en' ? 'Explore Hadith' : 'হাদিস প্রবেশ করুন'}</span>
-                <ArrowRight className="w-4 h-4 transition-transform" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Daily Reflections Section (Quran, Hadith & Dua) */}
-        <div className="panel-container border border-slate-800/80 bg-slate-900/20 rounded-3xl overflow-hidden transition-all duration-300 shadow-md">
-          <div 
-            onClick={() => setReflectionsCollapsed(!reflectionsCollapsed)}
-            className="flex items-center justify-between p-4 cursor-pointer hover:bg-slate-800/20 transition-all duration-300 select-none"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="p-1.5 rounded-lg bg-indigo-600/10 border border-indigo-500/20 text-indigo-400">
-                <Sparkles className="w-4 h-4 shrink-0" />
-              </div>
-              <div>
-                <h3 className="text-xs font-black uppercase tracking-wider text-slate-200">
-                  {lang === 'en' ? 'Daily Islamic Reflections' : 'প্রতিদিনের ইসলামী অনুধাবন'}
-                </h3>
-                <p className="text-[9px] text-slate-500 font-medium">
-                  {lang === 'en' 
-                    ? 'Curated Quranic verse, prophetic Hadith, and Duas for financial barakah'
-                    : 'আর্থিক বরকতের জন্য নির্বাচিত কুরআনের আয়াত, হাদিস ও প্রয়োজনীয় দোয়া'}
-                </p>
-              </div>
-            </div>
-            
-            <button
-              type="button"
-              className="p-1.5 rounded-lg hover:bg-slate-800/40 text-slate-400 hover:text-indigo-400 transition-all cursor-pointer border-0 bg-transparent"
-              aria-label="Toggle Reflections Section"
-            >
-              {reflectionsCollapsed ? (
-                <ChevronDown className="w-4 h-4 shrink-0" />
-              ) : (
-                <ChevronUp className="w-4 h-4 shrink-0" />
-              )}
-            </button>
-          </div>
-
-          <div className={`${
-            reflectionsCollapsed ? 'hidden' : 'block p-5 pt-0 border-t border-slate-800/30 bg-slate-950/20 animate-fadeIn'
-          }`}>
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-5">
-              <DailyVerseCard lang={lang} t={t} />
-              <DailyHadithCard lang={lang} t={t} />
-              <DailyDuaCard lang={lang} t={t} />
-            </div>
-          </div>
-        </div>
-
-        {/* Dashboard Cards Row */}
-        <DashboardOverview
-          income={currentIncome}
-          onSaveIncome={handleSaveIncome}
-          totalExpenses={totalExpenses}
-          activeBorrowed={activeBorrowed}
-          activeLent={activeLent}
-          lang={lang}
-          t={t}
-        />
-
-        {/* Tab Selection */}
-        <div className="flex border-b border-slate-800/80 gap-6">
-          <button
-            onClick={() => setActiveTab('expenses')}
-            className={`pb-3 text-xs font-bold uppercase tracking-wider transition-all relative ${
-              activeTab === 'expenses' 
-                ? 'text-indigo-400 font-extrabold' 
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {lang === 'en' ? 'Daily Spends & Analytics' : 'দৈনিক খরচ ও বিশ্লেষণ'}
-            {activeTab === 'expenses' && (
-              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-indigo-500 rounded-full animate-fadeIn"></span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('loans')}
-            className={`pb-3 text-xs font-bold uppercase tracking-wider transition-all relative ${
-              activeTab === 'loans' 
-                ? 'text-amber-400 font-extrabold' 
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {lang === 'en' ? 'Debt & Loan Ledger' : 'দেনা-পাওনা লেজার'}
-            {activeTab === 'loans' && (
-              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-amber-500 rounded-full animate-fadeIn"></span>
-            )}
-          </button>
-        </div>
-
-        {/* Tab Panels */}
-        <div className="space-y-8 animate-fadeIn">
-          {guestMode ? (
-            <div className="glass-card rounded-3xl p-8 border border-indigo-500/20 bg-slate-900/40 backdrop-blur-xl shadow-2xl flex flex-col items-center text-center space-y-4 max-w-lg mx-auto my-8 animate-scaleUp">
-              <div className="p-4 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shrink-0">
-                <Lock className="w-8 h-8 text-indigo-400 animate-pulse" />
-              </div>
-              <h3 className="text-base font-extrabold text-slate-100 tracking-tight">
-                {lang === 'en' ? 'Login Required' : 'লগইন প্রয়োজন'}
-              </h3>
-              <p className="text-xs text-slate-400 leading-relaxed max-w-sm">
-                {lang === 'en' 
-                  ? 'To view your personal expense logs, loan balances, and data configurations, please sign in or register an account.'
-                  : 'আপনার ব্যক্তিগত খরচের হিসাব, দেনা-পাওনা লেজার এবং সেটিংস দেখতে অনুগ্রহ করে সাইন ইন অথবা রেজিস্টার করুন।'}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setGuestMode(false);
-                  setCurrentView('main');
-                }}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-bold text-xs active:scale-[0.98] transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10 border-0 flex items-center gap-2"
-              >
-                <Key className="w-4 h-4" />
-                <span>{lang === 'en' ? 'Sign In / Register' : 'সাইন ইন / রেজিস্টার'}</span>
-              </button>
-            </div>
-          ) : activeTab === 'expenses' ? (
+        {/* ── Section: Expenses & Analytics ── */}
+        {activeSection === 'expenses' && (
+          <div className="space-y-8 animate-fadeIn">
+            <LedgerSelector
+              currentMonth={currentMonth}
+              setCurrentMonth={setCurrentMonth}
+              lang={lang}
+              t={t}
+            />
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-              {/* Daily spends column */}
               <div className="lg:col-span-2 space-y-6">
                 <ExpenseTracker
                   expenses={expenses}
@@ -1061,8 +953,6 @@ export default function App() {
                   t={t}
                 />
               </div>
-
-              {/* Analytics column */}
               <div className="space-y-6">
                 <Analytics
                   expenses={expenses}
@@ -1070,68 +960,107 @@ export default function App() {
                   lang={lang}
                   t={t}
                 />
-                
-                {/* Visual storage indicator */}
                 <div className="glass-card rounded-2xl p-4 border border-slate-800/80 flex gap-3 text-xs text-slate-400 items-start">
                   <Info className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
                   <p className="leading-relaxed">
-                    {lang === 'en' 
-                      ? 'Local Storage Mode: All calculations are processed locally. Removing browser cookies deletes records.'
-                      : 'লোকাল স্টোরেজ মোড: সকল হিসাব আপনার ব্রাউজারে প্রক্রিয়াজাত হচ্ছে। ব্রাউজার ক্যাশ মুছলে সমস্ত তথ্য ডিলিট হবে।'}
+                    {lang === 'en'
+                      ? 'Local Storage Mode: All calculations are processed locally. Use Cloud Sync in Settings to sync across devices.'
+                      : 'লোকাল স্টোরেজ মোড: সকল হিসাব আপনার ডিভাইসে প্রক্রিয়াজাত হচ্ছে। অন্যান্য ডিভাইসে সিঙ্ক করতে Cloud Sync ব্যবহার করুন।'}
                   </p>
                 </div>
               </div>
             </div>
-          ) : (
-            <div className="w-full">
-              <LoanManager
-                loans={loans}
-                onAddLoan={handleAddLoan}
-                onUpdateLoan={handleUpdateLoan}
-                onDeleteLoan={handleDeleteLoan}
-                currentMonth={currentMonth}
-                lang={lang}
-                t={t}
-              />
+          </div>
+        )}
+
+        {/* ── Section: Loans & Debt Ledger ── */}
+        {activeSection === 'loans' && (
+          <div className="space-y-8 animate-fadeIn">
+            <LedgerSelector
+              currentMonth={currentMonth}
+              setCurrentMonth={setCurrentMonth}
+              lang={lang}
+              t={t}
+            />
+            <LoanManager
+              loans={loans}
+              onAddLoan={handleAddLoan}
+              onUpdateLoan={handleUpdateLoan}
+              onDeleteLoan={handleDeleteLoan}
+              currentMonth={currentMonth}
+              lang={lang}
+              t={t}
+            />
+          </div>
+        )}
+
+        {/* ── Section: Daily Islamic Reflections ── */}
+        {activeSection === 'reflections' && (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/25 text-emerald-400">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold text-slate-100">
+                  {lang === 'en' ? 'Daily Islamic Reflections' : 'দৈনিক ইসলামিক অনুপ্রেরণা'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {lang === 'en'
+                    ? 'Curated Quranic verse, prophetic Hadith, and Duas for financial barakah'
+                    : 'আর্থিক বরকতের জন্য কুরআনের আয়াত, হাদিস ও মাসনূন দুআ'}
+                </p>
+              </div>
             </div>
-          )}
-        </div>
-
-        {/* Bottom Utility Card: Data Management */}
-        {!guestMode && (
-          <SettingsPanel
-            expenses={expenses}
-            loans={loans}
-            onResetAll={handleResetAll}
-            onImportAll={handleImportAll}
-            showToast={showToast}
-            currentMonth={currentMonth}
-            lang={lang}
-            t={t}
-            onOpenStorageGuide={() => setActiveModal('storage')}
-            currentUser={currentUser}
-            syncStatus={syncStatus}
-            setSyncStatus={setSyncStatus}
-            onSyncNow={runCloudSync}
-          />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <DailyVerseCard lang={lang} t={t} />
+              <DailyHadithCard lang={lang} t={t} />
+              <DailyDuaCard lang={lang} t={t} />
+            </div>
+          </div>
         )}
 
-        {/* Bottom Utility Card: Export Reports (separate section) */}
-        {!guestMode && (
-          <ExportPanel
-            expenses={expenses}
-            loans={loans}
-            lang={lang}
-            currentUser={currentUser}
-          />
+        {/* ── Section: Export Reports ── */}
+        {activeSection === 'export' && (
+          <div className="animate-fadeIn">
+            <ExportPanel
+              expenses={expenses}
+              loans={loans}
+              lang={lang}
+              currentUser={currentUser}
+            />
+          </div>
         )}
 
-        {/* Bottom Utility Card: Project Documentation & Manual (separate section) */}
-        {!guestMode && (currentUser?.name?.toLowerCase() === 'rkarim' || currentUser?.name?.toLowerCase() === 'reazul karim') && (
-          <DocumentationPanel
-            lang={lang}
-            currentUser={currentUser}
-          />
+        {/* ── Section: Cloud Sync & Backup Settings ── */}
+        {activeSection === 'settings' && (
+          <div className="animate-fadeIn">
+            <SettingsPanel
+              expenses={expenses}
+              loans={loans}
+              onResetAll={handleResetAll}
+              onImportAll={handleImportAll}
+              showToast={showToast}
+              currentMonth={currentMonth}
+              lang={lang}
+              t={t}
+              onOpenStorageGuide={() => setActiveModal('storage')}
+              currentUser={currentUser}
+              syncStatus={syncStatus}
+              setSyncStatus={setSyncStatus}
+              onSyncNow={runCloudSync}
+            />
+          </div>
+        )}
+
+        {/* ── Section: Documentation ── */}
+        {activeSection === 'docs' && (currentUser?.name?.toLowerCase() === 'rkarim' || currentUser?.name?.toLowerCase() === 'reazul karim') && (
+          <div className="animate-fadeIn">
+            <DocumentationPanel
+              lang={lang}
+              currentUser={currentUser}
+            />
+          </div>
         )}
 
       </main>
@@ -1455,6 +1384,8 @@ export default function App() {
       </div>
 
 
+        </div>
+      </div>
     </div>
   );
 }

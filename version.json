@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "1.0.3",
+  "versionCode": 5,
+  "versionName": "1.0.4",
   "apkUrl": "https://github.com/Reazul94/expense-loan-ledger/releases/latest/download/WalletLedgerHub.apk",
-  "notes": "Removed login requirement for instant access and seamless cloud sync"
+  "notes": "Added responsive Sidebar navigation so each function opens cleanly"
 }
