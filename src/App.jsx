@@ -14,7 +14,6 @@ import DailyHadithCard from './components/DailyHadithCard';
 import DailyDuaCard from './components/DailyDuaCard';
 import QuranReader from './components/QuranReader';
 import HadithReader from './components/HadithReader';
-import AuthPage from './components/AuthPage';
 import ClockWidget from './components/ClockWidget';
 import {
   getSyncConfig,
@@ -65,12 +64,20 @@ export default function App() {
   });
 
   const [currentUser, setCurrentUser] = useState(() => {
-    const saved = localStorage.getItem('expense_hub_current_user');
     try {
-      return saved ? JSON.parse(saved) : null;
+      const saved = localStorage.getItem('expense_hub_current_user');
+      if (saved) return JSON.parse(saved);
+
+      const users = JSON.parse(localStorage.getItem('expense_hub_users') || '[]');
+      if (Array.isArray(users) && users.length > 0) {
+        return users[0];
+      }
     } catch (e) {
-      return null;
+      // ignore parse errors
     }
+    const defaultProfile = { name: 'Reazul', mobile: 'default', email: '' };
+    localStorage.setItem('expense_hub_users', JSON.stringify([defaultProfile]));
+    return defaultProfile;
   });
   const [guestMode, setGuestMode] = useState(false);
 
@@ -135,7 +142,18 @@ export default function App() {
   }, [currentUser]);
 
   const handleRemoteApplied = (remoteState) => {
-    const user = currentUserRef.current;
+    let user = currentUserRef.current;
+    if (
+      user?.mobile === 'default' &&
+      Array.isArray(remoteState?.users) &&
+      remoteState.users.length > 0
+    ) {
+      const remotePrimary = remoteState.users.find((u) => u.mobile !== 'default') || remoteState.users[0];
+      if (remotePrimary && remotePrimary.mobile !== user.mobile) {
+        user = remotePrimary;
+        setCurrentUser(remotePrimary);
+      }
+    }
     if (user) {
       const uExp = localStorage.getItem(`expense_hub_${user.mobile}_expenses`);
       const uLoans = localStorage.getItem(`expense_hub_${user.mobile}_loans`);
@@ -379,77 +397,6 @@ export default function App() {
     localStorage.setItem('expense_hub_reflections_collapsed', JSON.stringify(reflectionsCollapsed));
   }, [reflectionsCollapsed]);
 
-  // 5 Minutes Idle Timeout Logic
-  const lastActivityRef = useRef(Date.now());
-
-  useEffect(() => {
-    if (!currentUser) return;
-
-    const IDLE_TIME = 10 * 60 * 1000; // 10 minutes in ms
-    let timeoutId;
-    let intervalId;
-
-    const logoutUser = () => {
-      setCurrentUser(null);
-      showToast(
-        lang === 'en'
-          ? "Logged out due to 10 minutes of inactivity."
-          : "১০ মিনিট নিষ্ক্রিয়তার কারণে লগ আউট করা হয়েছে।"
-      );
-    };
-
-    const checkIdle = () => {
-      const elapsed = Date.now() - lastActivityRef.current;
-      if (elapsed >= IDLE_TIME) {
-        logoutUser();
-        return true;
-      }
-      return false;
-    };
-
-    const resetIdleTimer = () => {
-      if (checkIdle()) return;
-      if (timeoutId) clearTimeout(timeoutId);
-      timeoutId = setTimeout(() => {
-        logoutUser();
-      }, IDLE_TIME);
-    };
-
-    const handleActivity = () => {
-      const isLoggedOut = checkIdle();
-      if (!isLoggedOut) {
-        lastActivityRef.current = Date.now();
-        resetIdleTimer();
-      }
-    };
-
-    // Events to monitor for user activity
-    const events = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'focus', 'click'];
-    events.forEach(event => window.addEventListener(event, handleActivity, { passive: true }));
-
-    // Document visibility change check (handles tab wake up / device unlock)
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        checkIdle();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    // Initial setting of the timer and activity timestamp
-    lastActivityRef.current = Date.now();
-    resetIdleTimer();
-
-    // Periodic check every 10 seconds (backup for throttled setTimeout in background tabs)
-    intervalId = setInterval(checkIdle, 10000);
-
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      if (intervalId) clearInterval(intervalId);
-      events.forEach(event => window.removeEventListener(event, handleActivity));
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [currentUser, lang]);
-
   // 3. Toast Helper
   const showToast = (message) => {
     const id = Date.now();
@@ -552,24 +499,6 @@ export default function App() {
     if (importedData.incomes) setIncomes(importedData.incomes);
     showToast(t.toastSuccessImport);
   };
-
-  const handleLogout = () => {
-    setCurrentUser(null);
-  };
-
-  if (!currentUser && !guestMode) {
-    return (
-      <AuthPage 
-        lang={lang} 
-        setLang={setLang}
-        onLoginSuccess={(user) => {
-          setCurrentUser(user);
-          setGuestMode(false);
-        }} 
-        onGuestAccess={() => setGuestMode(true)}
-      />
-    );
-  }
 
   return (
     <div className="min-h-screen flex flex-col antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
@@ -850,32 +779,6 @@ export default function App() {
                 বাংলা
               </button>
             </div>
-
-            {/* Logout / Sign In Button */}
-            {currentUser ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg panel-container text-[10px] font-extrabold uppercase text-rose-400 hover:text-rose-300 hover:bg-rose-500/5 transition-all cursor-pointer border-0"
-                title={lang === 'en' ? 'Log Out' : 'লগ আউট'}
-              >
-                <LogOut className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span className="hidden sm:inline">{lang === 'en' ? 'Log Out' : 'লগ আউট'}</span>
-              </button>
-            ) : guestMode ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setGuestMode(false);
-                  setCurrentView('main');
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg panel-container text-[10px] font-extrabold uppercase text-indigo-400 hover:text-indigo-350 hover:bg-indigo-500/5 transition-all cursor-pointer border-0 animate-fadeIn"
-                title={lang === 'en' ? 'Sign In' : 'লগইন করুন'}
-              >
-                <Key className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                <span>{lang === 'en' ? 'Sign In' : 'লগইন'}</span>
-              </button>
-            ) : null}
           </div>
 
         </div>

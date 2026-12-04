@@ -3,7 +3,7 @@ const SYNC_CONFIG_KEY = 'expense_hub_gist_sync_config';
 const GIST_FILENAME = 'app_cloud_db.json';
 const GIST_API_BASE = 'https://api.github.com/gists';
 
-export const CURRENT_APP_VERSION_CODE = 3;
+export const CURRENT_APP_VERSION_CODE = 4;
 export const VERSION_JSON_URL =
   'https://raw.githubusercontent.com/Reazul94/expense-loan-ledger/main/version.json';
 
